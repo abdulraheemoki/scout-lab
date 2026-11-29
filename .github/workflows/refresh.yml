@@ -1,0 +1,63 @@
+# Rebuilds the site from FotMob. The live index.html is committed only after
+# scripts/refresh.py exits 0, which it does only when the download and the
+# sanity checks both succeeded. A failure leaves main, and the published page,
+# exactly as they were.
+
+name: Daily data refresh
+
+on:
+  schedule:
+    # 05:00 UTC: early morning in the UK (05:00 GMT, 06:00 BST).
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scout-lab-data-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    # Fork pull requests do not need to scrape FotMob.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Fetch, rebuild and check
+        env:
+          SCOUT_REFRESH: "1"
+          MPLBACKEND: Agg
+          PYTHONUNBUFFERED: "1"
+        run: python -u scripts/refresh.py
+
+      - name: Commit the new snapshot
+        # pull_request runs prove a GitHub-hosted runner can fetch and rebuild.
+        # They do not push. Only a run on main (the daily schedule, or a manual
+        # run from the Actions tab) updates the published page.
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- index.html build/club_meta.json
+          if git diff --cached --quiet; then
+            echo "Snapshot matches the commit already on main."
+            exit 0
+          fi
+          git commit -m "Refresh football data ($(date -u +'%Y-%m-%d'))"
+          git pull --rebase origin main
+          git push

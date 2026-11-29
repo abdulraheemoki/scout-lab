@@ -1,0 +1,8 @@
+# Downloaded FotMob tables and model scratch files. The published site is index.html.
+scripts/model/data/
+scripts/model/outputs/
+build/data.json
+__pycache__/
+*.pyc
+.venv/
+*.html.tmp
