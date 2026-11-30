@@ -28,7 +28,7 @@ MIN_MINUTES = 900         # minimum minutes (last season + this season) to be co
 TOP_N       = 5           # targets per club per need position
 NEEDS_PER_CLUB = 2        # how many need positions to fill per club
 INCLUDE_GK_IN_NEEDS = False  # keeper stats are thin in free data (see README), so GK is left out of automatic needs
-LEAGUE_FLOOR = 0.55       # weakest league's dominance multiplier (strongest league = 1.0)
+LEAGUE_FLOOR = 0.55       # floor of the league-strength lift (Premier League = 1.0)
 FINGERPRINT_WEIGHT = 0.35 # how much the club's own recent signings shape its "ideal player" (0 = ignore)
 USE_BUDGET_FILTER = True  # only show targets whose market value <= BUDGET_SHARE x club squad value
 BUDGET_SHARE = 0.15
@@ -383,33 +383,93 @@ print(players.pos_group.value_counts())
 
 # %% [markdown]
 # ## 5. League strength
-# ClubElo would be ideal, but its API was down when this was built. Fallback used here: the **median squad market value** of each league's
-# clubs (FotMob's "squad value" table). Scaled so the strongest league = 1.0 and the weakest = `LEAGUE_FLOOR`, using a log scale.
-# This is a rough proxy. Market values follow money as well as quality.
+# Each league's dominance multiplier comes from the **UEFA five-year country coefficient**,
+# not from squad market value (market value had Serie A above LaLiga). The raw ratio is
+# the country's coefficient divided by England's, so the Premier League is 1.0. That ratio
+# is then lifted with `LEAGUE_FLOOR`: a ratio of 0 would score 0.55 and England stays at 1.0,
+# which keeps the weakest leagues in a similar band to the old 0.55–1.0 scale instead of
+# crushing a coefficient that is a quarter of England's down toward 0.25.
+#
+# Second divisions have no UEFA coefficient. They take `SECOND_TIER_FACTOR` (0.75) of their
+# country's top-flight ratio before the lift. That is about the gap the market-value model
+# had to its own top flight (Championship 0.774 of the Premier League, Serie B 0.737 of
+# Serie A, 2. Bundesliga 0.744 of the Bundesliga). LaLiga2 and Ligue 2 had no market-value
+# multiplier, so they use the same 0.75. Because France's coefficient is only about 0.67 of
+# England's, 0.75 of England puts the Championship just above Ligue 1.
+#
+# MLS and the Brasileirão are outside UEFA. They use fixed raw ratios, placed against the
+# European leagues that do have a coefficient: the Brasileirão between Ligue 1 and Liga
+# Portugal, MLS just below Türkiye and above Greece.
 
 # %%
+# Five-year association coefficients for the 2027 ranking (seasons 2022/23 through 2026/27;
+# the 2026/27 column is still a partial season). Source: Bert Kassies,
+# https://kassiesa.net/uefa/data/method5/crank2027.html
+# Last-Modified 26 November 2026, 22:00 UTC. Read on 30 November 2026.
+# UEFA's own five-year table the same day (uefa.com homepage, "Association club coefficients
+# — five-year coefficients") had the same order, with England at 109.019 after a slightly
+# earlier cut of the partial 2026/27 season. These points move after each European round.
+UEFA_COEFFICIENT = {  # model country code -> five-year points
+    "ENG": 109.227, "ITA": 93.446, "ESP": 87.899, "GER": 86.259, "FRA": 73.653,
+    "POR": 70.150, "BEL": 65.375, "NED": 57.395, "TUR": 54.675, "GRE": 47.612,
+    "POL": 46.125, "DEN": 42.306, "NOR": 41.612, "SUI": 32.200, "AUT": 30.050,
+    "CRO": 27.906, "SCO": 27.250, "SWE": 27.000,
+}
+# Share of the country's top-flight ratio. See the note above this cell.
+SECOND_TIER_FACTOR = 0.75
+SECOND_TIER = {
+    "Championship": "ENG", "Serie B": "ITA", "2. Bundesliga": "GER",
+    "Ligue 2": "FRA", "LaLiga2": "ESP",
+}
+# Raw ratios on the England = 1 scale, for leagues UEFA does not rank.
+# Brasileirão 0.66 sits between Ligue 1 (~0.67) and Liga Portugal (~0.64).
+# MLS 0.48 sits just below Türkiye (~0.50) and above Greece (~0.44).
+NON_UEFA_RATIO = {"Brasileirão Série A": 0.66, "MLS": 0.48}
+
+def _ratio_to_multiplier(ratio):
+    """Lift an England-relative ratio onto [LEAGUE_FLOOR, 1]. England stays 1.0."""
+    return LEAGUE_FLOOR + (1.0 - LEAGUE_FLOOR) * float(ratio)
+
 def build_league_strength():
+    """One row per league in LEAGUES. Every row has a finite multiplier."""
+    names = {name for name, _cc in LEAGUES.values()}
+    unknown = (set(SECOND_TIER) | set(NON_UEFA_RATIO)) - names
+    if unknown:
+        raise KeyError(f"league-strength table names a league that is not scraped: {sorted(unknown)}")
+    england = UEFA_COEFFICIENT["ENG"]
     rows = []
-    for _, r in seasons[seasons.season_idx == 0].iterrows():
-        d = get_json(f"https://data.fotmob.com/{r['base']}squad_value_team.json")
-        if not d: continue
-        vals = [x["StatValue"] for x in d["TopLists"][0]["StatList"] if x["StatValue"]]
-        rows.append(dict(league_id=r["league_id"], league=r["league"], median_squad_value_eur=float(np.median(vals)), n_clubs=len(vals)))
+    for lid, (lname, cc) in LEAGUES.items():
+        if lname in NON_UEFA_RATIO:
+            coeff, ratio, kind = np.nan, NON_UEFA_RATIO[lname], "fixed"
+        elif lname in SECOND_TIER:
+            coeff = UEFA_COEFFICIENT[SECOND_TIER[lname]]
+            ratio, kind = SECOND_TIER_FACTOR * coeff / england, "second_tier"
+        else:
+            if cc not in UEFA_COEFFICIENT:
+                raise KeyError(f"no UEFA coefficient for {lname} ({cc})")
+            coeff = UEFA_COEFFICIENT[cc]
+            ratio, kind = coeff / england, "uefa"
+        rows.append(dict(league_id=lid, league=lname, country=cc, kind=kind,
+                         coefficient=coeff, ratio=ratio, multiplier=_ratio_to_multiplier(ratio)))
     return pd.DataFrame(rows)
 
-league_strength = cached("league_strength", build_league_strength)
-lv = np.log(league_strength.median_squad_value_eur)
-league_strength["strength_0_1"] = (lv - lv.min()) / (lv.max() - lv.min())
-league_strength["multiplier"] = LEAGUE_FLOOR + (1 - LEAGUE_FLOOR) * league_strength.strength_0_1
-league_strength = league_strength.sort_values("multiplier", ascending=False)
+league_strength = build_league_strength().sort_values(["multiplier", "league"], ascending=[False, True]).reset_index(drop=True)
+if len(league_strength) != len(LEAGUES) or league_strength.multiplier.isna().any():
+    raise RuntimeError("every scraped league needs a strength multiplier")
+if abs(float(league_strength.set_index("league").multiplier["Premier League"]) - 1.0) > 1e-9:
+    raise RuntimeError("Premier League multiplier is not 1")
+if (league_strength.multiplier < LEAGUE_FLOOR - 1e-9).any() or (league_strength.multiplier > 1 + 1e-9).any():
+    raise RuntimeError("a league multiplier fell outside the 0.55–1 scale")
 
-if source_status.get("ClubElo") == 200:   # optional cross-check
+if source_status.get("ClubElo") == 200:   # optional cross-check, not an input
     try:
         elo = pd.read_csv(SOURCES["ClubElo"])
         print("ClubElo mean Elo of top-flight clubs by country:\n", elo[elo.Level == 1].groupby("Country").Elo.mean().sort_values(ascending=False).round(0).head(15))
     except Exception as e: print("ClubElo cross-check failed:", e)
 league_strength.to_csv(f"{OUT_DIR}/league_strength.csv", index=False)
-league_strength[["league", "median_squad_value_eur", "multiplier"]].assign(median_squad_value_eur=lambda d: (d.median_squad_value_eur / 1e6).round(0)).rename(columns={"median_squad_value_eur": "median squad value (€m)"})
+print(league_strength[["league", "kind", "coefficient", "ratio", "multiplier"]].assign(
+    coefficient=lambda d: d.coefficient.round(3), ratio=lambda d: d.ratio.round(3), multiplier=lambda d: d.multiplier.round(3)
+).to_string(index=False))
 
 # %% [markdown]
 # ## 6. Dominance score

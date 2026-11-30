@@ -36,6 +36,7 @@ def fine_pos(p):
 
 def build(ns, pool, extra_feats=()):
     agg, pl, pos_group, squads = ns["aggregate_players"], ns["player_long"], ns["pos_group"], ns["squads"]
+    # UEFA coefficient lift from the model (Premier League = 1). Missing leagues use the floor.
     mult = ns["league_strength"].set_index("league_id").multiplier; floor = ns["LEAGUE_FLOOR"]
     feats = sorted({f for w in RANK_W.values() for f in w} | set(extra_feats))
     sqpos = squads.set_index("player_id").squad_positions

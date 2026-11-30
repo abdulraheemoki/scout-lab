@@ -183,7 +183,13 @@ def build():
     for c in clubs_meta:
         team_i(c["id"], c["name"])
     mult = league_strength.set_index("league").multiplier
-    leagues = sorted({LEAGUES[i][0] for i in LEAGUES}, key=lambda n: -float(mult.get(n, 0)))
+    missing = [LEAGUES[i][0] for i in LEAGUES if LEAGUES[i][0] not in mult.index or pd.isna(mult[LEAGUES[i][0]])]
+    if missing:
+        fail(f"no strength multiplier for {missing}")
+    leagues = sorted({LEAGUES[i][0] for i in LEAGUES}, key=lambda n: -float(mult[n]))
+    league_mult = {n: r(float(mult[n]), 3) for n in leagues}
+    if league_mult.get("Premier League") != 1 or any(v is None or not 0.55 <= v <= 1 for v in league_mult.values()):
+        fail(f"league multipliers are not on the 0.55–1 scale with the Premier League at 1: {league_mult}")
     lidx = {n: i for i, n in enumerate(leagues)}
     ALLF = require(ns, "ALL_FEATS")
     R, R0, CUR = RK.build(ns, pool, ALLF)
@@ -275,7 +281,7 @@ def build():
         rank=rank_meta,
         labels=LABELS,
         leagues=leagues,
-        leagueMult={n: r(mult.get(n), 3) for n in leagues},
+        leagueMult=league_mult,
         top5=[LNAME[i] for i in TOP5],
         styleAvg=league_avg,
         teams=teams,
