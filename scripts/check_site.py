@@ -32,6 +32,10 @@ def validate_html(html, expect_generated=None):
         errors.append(f"page size {len(html.encode())} bytes is outside 4–12MB")
     if "Chart.js v" not in html:
         errors.append("Chart.js is missing from the page")
+    if "median squad market value" in html or "League strength based on market value" in html:
+        errors.append("methodology still describes league strength as squad market value")
+    if "UEFA five-year" not in html:
+        errors.append("methodology does not mention UEFA five-year coefficients")
     for label, needle in (
         ("Clubs", 'data-k="home"'),
         ("Finder", 'data-k="finder"'),
@@ -77,6 +81,20 @@ def validate_data(data, expect_generated=None):
     for name in TOP5:
         if name not in leagues:
             errors.append(f"{name} is missing from the league list")
+    mult = data.get("leagueMult")
+    if not isinstance(mult, dict):
+        errors.append("league multipliers are missing")
+    else:
+        for name in leagues:
+            value = mult.get(name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                errors.append(f"{name} has no strength multiplier")
+                break
+            if not 0.55 <= float(value) <= 1:
+                errors.append(f"{name} multiplier {value} is outside 0.55–1")
+                break
+        if mult.get("Premier League") != 1:
+            errors.append(f"Premier League multiplier is {mult.get('Premier League')}, expected 1")
 
     clubs = data.get("clubs") or []
     if not (90 <= len(clubs) <= 110):
