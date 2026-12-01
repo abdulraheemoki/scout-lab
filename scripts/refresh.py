@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import build_site  # noqa: E402
 import check_site  # noqa: E402
 import export_site  # noqa: E402
+from fotmob import signed_headers  # noqa: E402
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -36,7 +37,8 @@ def probe():
     session = requests.Session()
     session.headers.update(HEADERS)
     try:
-        r = session.get("https://www.fotmob.com/api/data/leagues?id=47", timeout=30)
+        league_url = "https://www.fotmob.com/api/data/leagues?id=47"
+        r = session.get(league_url, timeout=30, headers=signed_headers(league_url))
         r.raise_for_status()
         league = r.json()
         base = league["stats"]["seasonStatLinks"][0]["RelativePath"].replace("topstats.json", "")
@@ -45,12 +47,14 @@ def probe():
         n = len(stat.json()["TopLists"][0]["StatList"])
         if n < 100:
             raise RuntimeError(f"mins table only has {n} players")
-        team = session.get("https://www.fotmob.com/api/data/teams?id=9825", timeout=30)
+        team_url = "https://www.fotmob.com/api/data/teams?id=9825"
+        team = session.get(team_url, timeout=30, headers=signed_headers(team_url))
         team.raise_for_status()
         if not team.json().get("squad"):
             raise RuntimeError("Arsenal squad payload was empty")
         for lid in PROBE_LEAGUES:
-            row = session.get(f"https://www.fotmob.com/api/data/leagues?id={lid}", timeout=30)
+            league_url = f"https://www.fotmob.com/api/data/leagues?id={lid}"
+            row = session.get(league_url, timeout=30, headers=signed_headers(league_url))
             row.raise_for_status()
             if not row.json().get("stats", {}).get("seasonStatLinks"):
                 raise RuntimeError(f"league {lid} returned no seasons")

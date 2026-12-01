@@ -464,5 +464,5 @@ def _rank_row(frame, pid, r, RK):
     return [
         RK.FINE.index(q.fpos), r(q.rating), int(q["rank"]), int(q.pos_rank),
         r(q.C), r(q.L, 3), r(q.rel, 3), r(q.S, 2), r(q.mu, 2),
-        int(q.M), int(q.m0), int(q.m1), q.pcts,
+        int(q.M), int(q.m0), int(q.m1), q.pcts, int(q.Mrel),
     ]
