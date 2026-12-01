@@ -42,6 +42,8 @@ DATA_DIR, OUT_DIR, CHART_DIR = "data", "outputs", "outputs/charts"
 
 # %%
 import os, json, time, math, re, warnings, threading
+# www.fotmob.com/api signs each request. scripts/ is on the path when refresh runs.
+from fotmob import signed_headers as _fotmob_headers
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np, pandas as pd, requests
 import matplotlib
@@ -110,7 +112,7 @@ def get_json(url, tries=6):
     for i in range(tries):
         _wait_cool()
         try:
-            r = _session().get(url, timeout=30)
+            r = _session().get(url, timeout=30, headers=_fotmob_headers(url))
             if r.status_code == 200:
                 FETCH_STATS["ok"] += 1
                 return r.json()
