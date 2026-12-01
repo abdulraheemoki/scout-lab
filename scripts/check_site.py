@@ -36,6 +36,10 @@ def validate_html(html, expect_generated=None):
         errors.append("methodology still describes league strength as squad market value")
     if "UEFA five-year" not in html:
         errors.append("methodology does not mention UEFA five-year coefficients")
+    if "Opta Power Rankings" not in html:
+        errors.append("methodology does not mention Opta Power Rankings for second divisions")
+    if "75% of their country's" in html:
+        errors.append("methodology still gives second divisions 75% of the top flight")
     for label, needle in (
         ("Clubs", 'data-k="home"'),
         ("Finder", 'data-k="finder"'),

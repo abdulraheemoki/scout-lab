@@ -383,23 +383,19 @@ print(players.pos_group.value_counts())
 
 # %% [markdown]
 # ## 5. League strength
-# Each league's dominance multiplier comes from the **UEFA five-year country coefficient**,
-# not from squad market value (market value had Serie A above LaLiga). The raw ratio is
-# the country's coefficient divided by England's, so the Premier League is 1.0. That ratio
-# is then lifted with `LEAGUE_FLOOR`: a ratio of 0 would score 0.55 and England stays at 1.0,
-# which keeps the weakest leagues in a similar band to the old 0.55–1.0 scale instead of
-# crushing a coefficient that is a quarter of England's down toward 0.25.
+# Top flights use the **UEFA five-year country coefficient**, not squad market value.
+# The raw ratio is the country's coefficient divided by England's, so the Premier League
+# is 1.0. That ratio is lifted with `LEAGUE_FLOOR`: a ratio of 0 would score 0.55 and
+# England stays at 1.0, so a coefficient that is a quarter of England's is not crushed
+# toward 0.25.
 #
-# Second divisions have no UEFA coefficient. They take `SECOND_TIER_FACTOR` (0.75) of their
-# country's top-flight ratio before the lift. That is about the gap the market-value model
-# had to its own top flight (Championship 0.774 of the Premier League, Serie B 0.737 of
-# Serie A, 2. Bundesliga 0.744 of the Bundesliga). LaLiga2 and Ligue 2 had no market-value
-# multiplier, so they use the same 0.75. Because France's coefficient is only about 0.67 of
-# England's, 0.75 of England puts the Championship just above Ligue 1.
-#
-# MLS and the Brasileirão are outside UEFA. They use fixed raw ratios, placed against the
-# European leagues that do have a coefficient: the Brasileirão between Ligue 1 and Liga
-# Portugal, MLS just below Türkiye and above Greece.
+# Second divisions have no UEFA coefficient. A flat 75% of the country's top-flight ratio
+# put the Championship (0.888) above Ligue 1, Liga Portugal and the Eredivisie. They now
+# take their multiplier from the Opta Power Rankings league average (the mean of every
+# club's 0–100 team rating). A straight line is fitted to the top flights, Opta rating
+# against the UEFA multiplier, and the Championship, Serie B, LaLiga2, 2. Bundesliga and
+# Ligue 2 are read off that line. MLS and the Brasileirão are outside UEFA and use the
+# same line, because Opta publishes a league average for both.
 
 # %%
 # Five-year association coefficients for the 2027 ranking (seasons 2022/23 through 2026/27;
@@ -415,51 +411,91 @@ UEFA_COEFFICIENT = {  # model country code -> five-year points
     "POL": 46.125, "DEN": 42.306, "NOR": 41.612, "SUI": 32.200, "AUT": 30.050,
     "CRO": 27.906, "SCO": 27.250, "SWE": 27.000,
 }
-# Share of the country's top-flight ratio. See the note above this cell.
-SECOND_TIER_FACTOR = 0.75
-SECOND_TIER = {
-    "Championship": "ENG", "Serie B": "ITA", "2. Bundesliga": "GER",
-    "Ligue 2": "FRA", "LaLiga2": "ESP",
+# Opta Power Rankings league averages (mean club rating, 0–100). The Analyst explains
+# the method at https://theanalyst.com/articles/strongest-football-leagues-in-the-world-opta-power-rankings
+# That page's table did not come through on 1 December 2026 (Cloudflare challenge; the
+# article HTML was last modified 27 July 2026 and contains no ratings). The numbers
+# below are the Opta league averages published 23 November 2026 at
+# https://www.sportscompany.com.tr/blog/opta-dunyanin-en-guclu-100-futbol-ligini-acikladi
+# (the page attributes the table to Opta). Read on 1 December 2026.
+OPTA_LEAGUE_RATING = {
+    "Premier League": 92.4, "Bundesliga": 87.1, "LaLiga": 87.0, "Serie A": 86.0, "Ligue 1": 85.9,
+    "Brasileirão Série A": 84.2, "Belgian Pro League": 83.6, "Liga Portugal": 82.4,
+    "Championship": 81.2, "Eredivisie": 81.1, "Süper Lig": 80.8, "Eliteserien": 80.5,
+    "Ekstraklasa": 80.2, "MLS": 80.1, "Danish Superliga": 79.9, "Swiss Super League": 79.7,
+    "LaLiga2": 79.6, "Greek Super League": 79.4, "Austrian Bundesliga": 78.9, "HNL": 78.6,
+    "2. Bundesliga": 78.5, "Allsvenskan": 78.0, "Serie B": 75.8, "Scottish Premiership": 75.7,
+    "Ligue 2": 75.4,
 }
-# Raw ratios on the England = 1 scale, for leagues UEFA does not rank.
-# Brasileirão 0.66 sits between Ligue 1 (~0.67) and Liga Portugal (~0.64).
-# MLS 0.48 sits just below Türkiye (~0.50) and above Greece (~0.44).
-NON_UEFA_RATIO = {"Brasileirão Série A": 0.66, "MLS": 0.48}
+# No UEFA coefficient. Multiplier is the Opta line, not a share of the top flight.
+OPTA_FIT_LEAGUES = {
+    "Championship", "Serie B", "LaLiga2", "2. Bundesliga", "Ligue 2",
+    "MLS", "Brasileirão Série A",
+}
 
 def _ratio_to_multiplier(ratio):
     """Lift an England-relative ratio onto [LEAGUE_FLOOR, 1]. England stays 1.0."""
     return LEAGUE_FLOOR + (1.0 - LEAGUE_FLOOR) * float(ratio)
 
 def build_league_strength():
-    """One row per league in LEAGUES. Every row has a finite multiplier."""
+    """One row per league in LEAGUES. Top flights stay on the UEFA lift.
+
+    Championship, Serie B, LaLiga2, 2. Bundesliga, Ligue 2, MLS and the
+    Brasileirão take a least-squares line of Opta league rating to the
+    UEFA multiplier of the top flights, clipped to [LEAGUE_FLOOR, 1].
+    """
     names = {name for name, _cc in LEAGUES.values()}
-    unknown = (set(SECOND_TIER) | set(NON_UEFA_RATIO)) - names
+    unknown = OPTA_FIT_LEAGUES - names
     if unknown:
-        raise KeyError(f"league-strength table names a league that is not scraped: {sorted(unknown)}")
+        raise KeyError(f"Opta fit names a league that is not scraped: {sorted(unknown)}")
+    missing_opta = names - set(OPTA_LEAGUE_RATING)
+    if missing_opta:
+        raise KeyError(f"no Opta league rating for {sorted(missing_opta)}")
     england = UEFA_COEFFICIENT["ENG"]
+    uefa_mult = {}
+    for lname, cc in (pair for pair in LEAGUES.values() if pair[0] not in OPTA_FIT_LEAGUES):
+        if cc not in UEFA_COEFFICIENT:
+            raise KeyError(f"no UEFA coefficient for {lname} ({cc})")
+        uefa_mult[lname] = _ratio_to_multiplier(UEFA_COEFFICIENT[cc] / england)
+    order = list(uefa_mult)
+    slope, intercept = np.polyfit(
+        np.array([OPTA_LEAGUE_RATING[n] for n in order], float),
+        np.array([uefa_mult[n] for n in order], float),
+        1,
+    )
+
+    def from_opta(lname):
+        raw = float(intercept + slope * OPTA_LEAGUE_RATING[lname])
+        return float(np.clip(raw, LEAGUE_FLOOR, 1.0))
+
     rows = []
     for lid, (lname, cc) in LEAGUES.items():
-        if lname in NON_UEFA_RATIO:
-            coeff, ratio, kind = np.nan, NON_UEFA_RATIO[lname], "fixed"
-        elif lname in SECOND_TIER:
-            coeff = UEFA_COEFFICIENT[SECOND_TIER[lname]]
-            ratio, kind = SECOND_TIER_FACTOR * coeff / england, "second_tier"
+        if lname in OPTA_FIT_LEAGUES:
+            rows.append(dict(league_id=lid, league=lname, country=cc, kind="opta",
+                             coefficient=np.nan, ratio=np.nan, opta=OPTA_LEAGUE_RATING[lname],
+                             multiplier=from_opta(lname)))
         else:
-            if cc not in UEFA_COEFFICIENT:
-                raise KeyError(f"no UEFA coefficient for {lname} ({cc})")
-            coeff = UEFA_COEFFICIENT[cc]
-            ratio, kind = coeff / england, "uefa"
-        rows.append(dict(league_id=lid, league=lname, country=cc, kind=kind,
-                         coefficient=coeff, ratio=ratio, multiplier=_ratio_to_multiplier(ratio)))
-    return pd.DataFrame(rows)
+            ratio = UEFA_COEFFICIENT[cc] / england
+            rows.append(dict(league_id=lid, league=lname, country=cc, kind="uefa",
+                             coefficient=UEFA_COEFFICIENT[cc], ratio=ratio, opta=OPTA_LEAGUE_RATING[lname],
+                             multiplier=uefa_mult[lname]))
+    return pd.DataFrame(rows), float(slope), float(intercept)
 
-league_strength = build_league_strength().sort_values(["multiplier", "league"], ascending=[False, True]).reset_index(drop=True)
+league_strength, _opta_slope, _opta_intercept = build_league_strength()
+league_strength = league_strength.sort_values(["multiplier", "league"], ascending=[False, True]).reset_index(drop=True)
 if len(league_strength) != len(LEAGUES) or league_strength.multiplier.isna().any():
     raise RuntimeError("every scraped league needs a strength multiplier")
-if abs(float(league_strength.set_index("league").multiplier["Premier League"]) - 1.0) > 1e-9:
+_mult = league_strength.set_index("league").multiplier
+if abs(float(_mult["Premier League"]) - 1.0) > 1e-9:
     raise RuntimeError("Premier League multiplier is not 1")
 if (league_strength.multiplier < LEAGUE_FLOOR - 1e-9).any() or (league_strength.multiplier > 1 + 1e-9).any():
     raise RuntimeError("a league multiplier fell outside the 0.55–1 scale")
+# The Championship has to sit below these three. A 0.75 top-flight share did not.
+for _other in ("Ligue 1", "Eredivisie", "Liga Portugal"):
+    if float(_mult["Championship"]) >= float(_mult[_other]):
+        raise RuntimeError(
+            f"Championship multiplier {float(_mult['Championship']):.3f} is not below {_other} ({float(_mult[_other]):.3f})"
+        )
 
 if source_status.get("ClubElo") == 200:   # optional cross-check, not an input
     try:
@@ -467,8 +503,9 @@ if source_status.get("ClubElo") == 200:   # optional cross-check, not an input
         print("ClubElo mean Elo of top-flight clubs by country:\n", elo[elo.Level == 1].groupby("Country").Elo.mean().sort_values(ascending=False).round(0).head(15))
     except Exception as e: print("ClubElo cross-check failed:", e)
 league_strength.to_csv(f"{OUT_DIR}/league_strength.csv", index=False)
-print(league_strength[["league", "kind", "coefficient", "ratio", "multiplier"]].assign(
-    coefficient=lambda d: d.coefficient.round(3), ratio=lambda d: d.ratio.round(3), multiplier=lambda d: d.multiplier.round(3)
+print(f"Opta fit: multiplier = {_opta_intercept:.4f} + {_opta_slope:.4f} × rating")
+print(league_strength[["league", "kind", "opta", "coefficient", "multiplier"]].assign(
+    opta=lambda d: d.opta.round(1), coefficient=lambda d: d.coefficient.round(3), multiplier=lambda d: d.multiplier.round(3)
 ).to_string(index=False))
 
 # %% [markdown]
