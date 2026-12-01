@@ -40,6 +40,10 @@ def validate_html(html, expect_generated=None):
         errors.append("methodology does not mention Opta Power Rankings for second divisions")
     if "75% of their country's" in html:
         errors.append("methodology still gives second divisions 75% of the top flight")
+    if "about 13 league games" in html:
+        errors.append("this-season note still assumes every league has played about 13 games")
+    if "scaled to a full season" not in html:
+        errors.append("methodology does not explain that this-season minutes are scaled to a full season")
     for label, needle in (
         ("Clubs", 'data-k="home"'),
         ("Finder", 'data-k="finder"'),
